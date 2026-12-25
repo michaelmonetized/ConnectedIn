@@ -7,11 +7,31 @@
   const DEFAULT_DELAY_MS = 500;
   const MIN_DELAY_MS = 100;
   const MAX_DELAY_MS = 5000;
+  const STATS_PERSIST_INTERVAL_MS = 1000;
 
   let isRunning = false;
   let clickCount = 0;
+  let lastRemaining = 0;
+  let lastPersistTime = 0;
+  let dirtyStats = false;
   let activeTimerId = null;
   let pendingButtons = null;
+
+  function persistStats(force = false) {
+    if (!force && !dirtyStats) {
+      return;
+    }
+    const now = Date.now();
+    if (!force && now - lastPersistTime < STATS_PERSIST_INTERVAL_MS) {
+      return;
+    }
+    lastPersistTime = now;
+    dirtyStats = false;
+    chrome.storage.local.set({
+      clicked: clickCount,
+      remaining: lastRemaining
+    });
+  }
 
   function sanitizeDelay(delay) {
     const parsed = Number(delay);
@@ -62,10 +82,15 @@
       activeTimerId = null;
     }
     pendingButtons = null;
+    if (dirtyStats) {
+      persistStats(true);
+    }
   }
 
   function finishRun() {
     console.log(`[ConnectedIn] Finished. Clicked ${clickCount} buttons.`);
+    lastRemaining = 0;
+    dirtyStats = true;
     stopLoop();
     chrome.runtime.sendMessage({
       type: "finished",
@@ -79,6 +104,9 @@
     const safeDelay = sanitizeDelay(delay);
     const targets = collectConnectButtons();
     pendingButtons = targets;
+    lastRemaining = targets.length;
+    lastPersistTime = Date.now();
+    dirtyStats = false;
     let index = 0;
 
     function clickNext() {
@@ -97,23 +125,21 @@
         try {
           button.click();
           clickCount++;
-          const remaining = pendingButtons.length - index;
+          lastRemaining = pendingButtons.length - index;
+          dirtyStats = true;
           console.log(`[ConnectedIn] Clicked ${clickCount}: "Connect"`);
 
           // Update popup with stats
           chrome.runtime.sendMessage({
             type: "updateStats",
             clicked: clickCount,
-            remaining
+            remaining: lastRemaining
           }).catch(() => {
             // Popup might be closed, ignore
           });
 
-          // Save stats
-          chrome.storage.sync.set({
-            clicked: clickCount,
-            remaining
-          });
+          // Persist stats locally with throttling
+          persistStats(false);
         } catch (e) {
           console.error("[ConnectedIn] Error clicking button:", e);
         }

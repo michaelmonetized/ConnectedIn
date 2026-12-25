@@ -1,8 +1,33 @@
+const MIN_DELAY_MS = 100;
+const MAX_DELAY_MS = 5000;
+
+const startBtn = document.getElementById("startBtn");
+const stopBtn = document.getElementById("stopBtn");
+const delayInput = document.getElementById("delay");
+const statusEl = document.getElementById("status");
+const clickedEl = document.getElementById("clicked");
+const remainingEl = document.getElementById("remaining");
+
+function setStatus(text, color) {
+  statusEl.textContent = text;
+  if (color) {
+    statusEl.style.color = color;
+  }
+}
+
+function parseValidDelay(rawValue) {
+  const delay = parseInt(rawValue, 10);
+  if (!Number.isFinite(delay) || delay < MIN_DELAY_MS || delay > MAX_DELAY_MS) {
+    return null;
+  }
+  return delay;
+}
+
 function withActiveTab(fn) {
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
     const tab = tabs[0];
     if (!tab || tab.id == null) {
-      document.getElementById("status").textContent = "No tab";
+      setStatus("No tab");
       return;
     }
     fn(tab);
@@ -22,25 +47,23 @@ function ensureContentScript(tabId, done) {
   });
 }
 
-document.getElementById("startBtn").addEventListener("click", () => {
-  const delay = parseInt(document.getElementById("delay").value, 10);
+startBtn.addEventListener("click", () => {
+  const delay = parseValidDelay(delayInput.value);
 
-  if (delay < 100 || delay > 5000) {
+  if (delay === null) {
     alert("Delay must be between 100ms and 5000ms");
     return;
   }
 
   withActiveTab((tab) => {
     if (!tab.url || !tab.url.includes("linkedin.com")) {
-      document.getElementById("status").textContent = "Open LinkedIn";
-      document.getElementById("status").style.color = "#dc3545";
+      setStatus("Open LinkedIn", "#dc3545");
       return;
     }
 
     ensureContentScript(tab.id, (ok) => {
       if (!ok) {
-        document.getElementById("status").textContent = "Inject failed";
-        document.getElementById("status").style.color = "#dc3545";
+        setStatus("Inject failed", "#dc3545");
         return;
       }
 
@@ -49,16 +72,16 @@ document.getElementById("startBtn").addEventListener("click", () => {
         { action: "startClicking", delay },
         (response) => {
           if (chrome.runtime.lastError) {
-            document.getElementById("status").textContent = "Unavailable";
-            document.getElementById("status").style.color = "#dc3545";
+            setStatus("Unavailable", "#dc3545");
             return;
           }
           if (response && (response.status === "started" || response.status === "already_running")) {
-            document.getElementById("startBtn").disabled = true;
-            document.getElementById("stopBtn").disabled = false;
-            document.getElementById("status").textContent =
-              response.status === "already_running" ? "Already running" : "Running...";
-            document.getElementById("status").style.color = "#28a745";
+            startBtn.disabled = true;
+            stopBtn.disabled = false;
+            setStatus(
+              response.status === "already_running" ? "Already running" : "Running...",
+              "#28a745"
+            );
           }
         }
       );
@@ -66,19 +89,17 @@ document.getElementById("startBtn").addEventListener("click", () => {
   });
 });
 
-document.getElementById("stopBtn").addEventListener("click", () => {
+stopBtn.addEventListener("click", () => {
   withActiveTab((tab) => {
     chrome.tabs.sendMessage(tab.id, { action: "stopClicking" }, (response) => {
       if (chrome.runtime.lastError) {
-        document.getElementById("status").textContent = "Unavailable";
-        document.getElementById("status").style.color = "#dc3545";
+        setStatus("Unavailable", "#dc3545");
         return;
       }
       if (response && response.status === "stopped") {
-        document.getElementById("startBtn").disabled = false;
-        document.getElementById("stopBtn").disabled = true;
-        document.getElementById("status").textContent = "Stopped";
-        document.getElementById("status").style.color = "#dc3545";
+        startBtn.disabled = false;
+        stopBtn.disabled = true;
+        setStatus("Stopped", "#dc3545");
       }
     });
   });
@@ -86,31 +107,33 @@ document.getElementById("stopBtn").addEventListener("click", () => {
 
 chrome.runtime.onMessage.addListener((request) => {
   if (request.type === "updateStats") {
-    document.getElementById("clicked").textContent = request.clicked;
-    document.getElementById("remaining").textContent = request.remaining;
+    clickedEl.textContent = request.clicked;
+    remainingEl.textContent = request.remaining;
   } else if (request.type === "finished") {
-    document.getElementById("startBtn").disabled = false;
-    document.getElementById("stopBtn").disabled = true;
-    document.getElementById("status").textContent = "Finished";
-    document.getElementById("status").style.color = "#0a66c2";
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+    setStatus("Finished", "#0a66c2");
   }
 });
 
 chrome.storage.sync.get(["delay"], (result) => {
-  if (result.delay) {
-    document.getElementById("delay").value = result.delay;
+  if (result.delay !== undefined) {
+    delayInput.value = result.delay;
   }
 });
 
-document.getElementById("delay").addEventListener("change", (e) => {
-  chrome.storage.sync.set({ delay: e.target.value });
+delayInput.addEventListener("change", (e) => {
+  const delay = parseValidDelay(e.target.value);
+  if (delay !== null) {
+    chrome.storage.sync.set({ delay });
+  }
 });
 
-chrome.storage.sync.get(["clicked", "remaining"], (result) => {
+chrome.storage.local.get(["clicked", "remaining"], (result) => {
   if (result.clicked !== undefined) {
-    document.getElementById("clicked").textContent = result.clicked;
+    clickedEl.textContent = result.clicked;
   }
   if (result.remaining !== undefined) {
-    document.getElementById("remaining").textContent = result.remaining;
+    remainingEl.textContent = result.remaining;
   }
 });
